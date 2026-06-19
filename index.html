@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Мессенджер</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+    <!-- ШАПКА -->
+    <div id="header">
+        <div id="avatar-header" onclick="switchTab('profile')">✈️</div>
+        <div id="chat-title">
+            Мессенджер
+            <span id="chat-subtitle">с фото</span>
+        </div>
+        <div id="header-actions">
+            <button onclick="toggleTheme()">🌓</button>
+            <button onclick="logout()">🚪</button>
+        </div>
+    </div>
+
+    <!-- ВХОД -->
+    <div id="auth-panel">
+        <input type="text" id="login-input" placeholder="Логин">
+        <input type="password" id="password-input" placeholder="Пароль">
+        <div id="auth-buttons">
+            <button class="tg-btn tg-btn-green" onclick="register()">📝 Регистрация</button>
+            <button class="tg-btn tg-btn-blue" onclick="login()">🔑 Войти</button>
+            <button class="tg-btn tg-btn-gray" onclick="guestLogin()">👤 Гость</button>
+        </div>
+        <div id="auth-status"></div>
+    </div>
+
+    <!-- ВКЛАДКИ -->
+    <div id="tabs">
+        <button class="tab active" data-tab="chats" onclick="switchTab('chats')">💬 Чаты</button>
+        <button class="tab" data-tab="contacts" onclick="switchTab('contacts')">👥 Контакты</button>
+        <button class="tab" data-tab="profile" onclick="switchTab('profile')">👤 Профиль</button>
+    </div>
+
+    <!-- ЧАТЫ -->
+    <div id="tab-chats" class="tab-content active">
+        <div id="search-panel">
+            <input type="text" id="search-input" placeholder="🔍 Найти пользователя...">
+            <button class="tg-btn tg-btn-blue" onclick="searchUsers()">Найти</button>
+            <div id="search-results"></div>
+        </div>
+        
+        <div id="create-group-panel">
+            <input type="text" id="group-name-input" placeholder="Название группы...">
+            <button class="tg-btn tg-btn-purple" onclick="createGroup()">➕ Создать группу</button>
+        </div>
+        
+        <div id="chat-list">
+            <div class="chat-empty">💬 Нет чатов</div>
+        </div>
+        
+        <div id="messages-container">
+            <div class="empty-state"><span>💬</span>Выберите чат</div>
+        </div>
+        
+        <div id="input-area">
+            <input type="text" id="msg-input" placeholder="Сообщение..." disabled>
+            <button onclick="sendMessage()" id="send-btn" disabled>➤</button>
+            <button onclick="document.getElementById('file-input').click()" class="tg-btn tg-btn-gray" title="Прикрепить фото">📎</button>
+            <input type="file" id="file-input" style="display:none" accept="image/*,video/*" onchange="uploadFile(this)">
+        </div>
+    </div>
+
+    <!-- КОНТАКТЫ -->
+    <div id="tab-contacts" class="tab-content">
+        <div id="contacts-list"><div class="chat-empty">👥 Здесь будут контакты</div></div>
+    </div>
+
+    <!-- ПРОФИЛЬ -->
+    <div id="tab-profile" class="tab-content">
+        <div id="profile-panel">
+            <div class="avatar-upload">
+                <div class="big-avatar" id="profile-avatar">👤</div>
+                <button class="tg-btn tg-btn-gray" onclick="changeAvatar()">🖼️ Сменить</button>
+            </div>
+            <div class="field">
+                <label>Логин</label>
+                <input type="text" id="profile-username" placeholder="Логин">
+            </div>
+            <div class="field">
+                <label>Имя</label>
+                <input type="text" id="profile-displayname" placeholder="Как вас видеть">
+            </div>
+            <div class="field">
+                <label>О себе</label>
+                <input type="text" id="profile-bio" placeholder="Статус">
+            </div>
+            <button class="tg-btn tg-btn-blue" onclick="saveProfile()">💾 Сохранить</button>
+            <button class="tg-btn tg-btn-red" onclick="logout()">🚪 Выйти</button>
+        </div>
+    </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+    // ================================================================
+    //  КЛИЕНТ
+    // ================================================================
+
+    let socket;
+    let currentUser = null;
+    let currentChatId = null;
+    let currentChatType = 'private';
+    let pendingFile = null;
+
+    // DOM
+    const messagesContainer = document.getElementById('messages-container');
+    const msgInput = document.getElementById('msg-input');
+    const sendBtn = document.getElementById('send-btn');
+    const loginInput = document.getElementById('login-input');
+    const passwordInput = document.getElementById('password-input');
+    const authStatus = document.getElementById('auth-status');
+    const searchInput = document.getElementById('search-input');
+    const searchResults = document.getElementById('search-results');
+    const chatList = document.getElementById('chat-list');
+    const contactsList = document.getElementById('contacts-list');
+
+    // ================================================================
+    //  АВТОРИЗАЦИЯ
+    // ================================================================
+
+    async function register() {
+        const username = loginInput.value.trim();
+        const password = passwordInput.value;
+        if (!username || password.length < 6) {
+            authStatus.textContent = '❌ Логин и пароль ≥ 6 символов';
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+            if (data.error) {
+                authStatus.textContent = '❌ ' + data.error;
+            } else {
+                authStatus.textContent = '✅ Регистрация успешна!';
+                authStatus.style.color = '#4caf50';
+                setTimeout(() => login(), 500);
+            }
+        } catch (e) {
+            authStatus.textContent = '❌ ' + e.message;
+        }
+    }
+
+    async function login() {
+        const username = loginInput.value.trim();
+        const password = passwordInput.value;
+        if (!username || !password) {
+            authStatus.textContent = '❌ Введите логин и пароль';
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+            if (data.error) {
+                authStatus.textContent = '❌ ' + data.error;
+            } else {
+                authStatus.textContent = '✅ Вход выполнен!';
+                authStatus.style.color = '#4caf50';
+                loginUser(data.user);
+            }
+        } catch (e) {
+            authStatus.textContent = '❌ ' + e.message;
+        }
+    }
+
+    async function guestLogin() {
+        const username = 'guest_' + Date.now().toString(36);
+        const password = Math.random().toString(36).slice(2, 10) + 'Aa1!';
+        
+        try {
+            const res = await fetch('/api/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password, displayName: 'Гость' })
+            });
+            const data = await res.json();
+            if (data.error) {
+                authStatus.textContent = '❌ ' + data.error;
+            } else {
+                const loginRes = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                const loginData = await loginRes.json();
+                if (loginData.success) {
+                    authStatus.textContent = '✅ Вход как гость!';
+                    authStatus.style.color = '#4caf50';
+                    loginUser(loginData.user);
+                }
+            }
+        } catch (e) {
+            authStatus.textContent = '❌ ' + e.message;
+        }
+    }
+
+    function loginUser(user) {
+        currentUser = user;
+        document.getElementById('auth-panel').style.display = 'none';
+        document.getElementById('chat-subtitle').textContent = 'онлайн: ' + (user.displayName || user.username);
+        msgInput.disabled = false;
+        sendBtn.disabled = false;
+
+        socket = io();
+        socket.emit('user-online', user.id);
+
+        socket.on('new-message', (msg) => {
+            if (msg.chatId === currentChatId) {
+                appendMessage(msg);
+            }
+            loadChats();
+        });
+
+        socket.on('user-status', ({ userId, online }) => {
+            loadChats();
+        });
+
+        loadChats();
+        loadContacts();
+        loadProfile();
+    }
+
+    function logout() {
+        if (socket) {
+            socket.emit('user-offline', currentUser.id);
+            socket.disconnect();
+        }
+        currentUser = null;
+        currentChatId = null;
+        document.getElementById('auth-panel').style.display = 'flex';
+        document.getElementById('chat-subtitle').textContent = 'офлайн';
+        msgInput.disabled = true;
+        sendBtn.disabled = true;
+        chatList.innerHTML = '<div class="chat-empty">💬 Нет чатов</div>';
+        messagesContainer.innerHTML = '<div class="empty-state"><span>💬</span>Войдите</div>';
+    }
+
+    // ================================================================
+    //  ПОИСК
+    // ================================================================
+
+    async function searchUsers() {
+        const query = searchInput.value.trim().toLowerCase();
+        if (!query) { searchResults.style.display = 'none'; return; }
+
+        try {
+            const res = await fetch('/api/users?exclude=' + currentUser.id);
+            const users = await res.json();
+            
+            const results = users.filter(u => 
+                u.username.toLowerCase().includes(query) || 
+                (u.displayName && u.displayName.toLowerCase().includes(query))
+            );
+
+            searchResults.innerHTML = '';
+            if (results.length === 0) {
+                searchResults.innerHTML = '<div class="search-item">❌ Ничего не найдено</div>';
+            } else {
+                results.forEach(user => {
+                    const div = document.createElement('div');
+                    div.className = 'search-item';
+                    div.innerHTML = `
+                        <div class="avatar-sm">${user.avatar || '👤'}</div>
+                        <div>
+                            <div style="font-weight:500;">${user.displayName || user.username}</div>
+                            <div style="font-size:12px;color:#888;">@${user.username}</div>
+                        </div>
+                        <div style="margin-left:auto;font-size:11px;color:${user.online ? '#4caf50' : '#888'};">${user.online ? '● онлайн' : '○ офлайн'}</div>
+                    `;
+                    div.onclick = () => startPrivateChat(user.id);
+                    searchResults.appendChild(div);
+                });
+            }
+            searchResults.style.display = 'block';
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    // ================================================================
+    //  ЧАТЫ
+    // ================================================================
+
+    async function startPrivateChat(userId) {
+        searchResults.style.display = 'none';
+        if (!currentUser) return;
+
+        try {
+            const res = await fetch('/api/chat/private', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user1: currentUser.id, user2: userId })
+            });
+            const data = await res.json();
+            currentChatId = data.chatId;
+            currentChatType = 'private';
+            
+            const userRes = await fetch('/api/users/' + userId);
+            const user = await userRes.json();
+            
+            document.getElementById('chat-title').innerHTML = `
+                ${user.displayName || user.username}
+                <span id="chat-subtitle">${user.online ? 'онлайн' : 'офлайн'}</span>
+            `;
+            
+            loadMessages(currentChatId);
+            loadChats();
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    async function createGroup() {
+        const name = document.getElementById('group-name-input').value.trim();
+        if (!name) { alert('Введите название группы'); return; }
+        if (!currentUser) { alert('Войдите'); return; }
+
+        try {
+            const res = await fetch('/api/chat/group', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name, creatorId: currentUser.id, members: [] })
+            });
+            const data = await res.json();
+            document.getElementById('group-name-input').value = '';
+            currentChatId = data.chatId;
+            currentChatType = 'group';
+            document.getElementById('chat-title').innerHTML = `
+                ${name}
+                <span id="chat-subtitle">группа</span>
+            `;
+            loadMessages(currentChatId);
+            loadChats();
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    async function loadChats() {
+        if (!currentUser) return;
+        try {
+            const res = await fetch('/api/chats/' + currentUser.id);
+            const chats = await res.json();
+            
+            chatList.innerHTML = '';
+            if (chats.length === 0) {
+                chatList.innerHTML = '<div class="chat-empty">💬 Нет чатов</div>';
+                return;
+            }
+
+            for (const chat of chats) {
+                const div = document.createElement('div');
+                div.className = 'chat-item' + (chat.id === currentChatId ? ' active' : '');
+                
+                let name = '';
+                let avatar = '👤';
+                
+                if (chat.type === 'group') {
+                    name = chat.name || 'Группа';
+                    avatar = '👥';
+                } else {
+                    const otherId = chat.participants.find(p => p !== currentUser.id);
+                    if (otherId) {
+                        const userRes = await fetch('/api/users/' + otherId);
+                        const user = await userRes.json();
+                        name = user.displayName || user.username || 'Пользователь';
+                        avatar = user.avatar || '👤';
+                    }
+                }
+                
+                div.innerHTML = `
+                    <div class="avatar-sm">${avatar}</div>
+                    <div class="chat-info">
+                        <div class="chat-name">${name}</div>
+                        <div class="chat-last">${chat.lastMessage || 'Нет сообщений'}</div>
+                    </div>
+                `;
+                
+                div.onclick = () => openChat(chat.id, chat.type);
+                chatList.appendChild(div);
+            }
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    async function openChat(chatId, type) {
+        currentChatId = chatId;
+        currentChatType = type;
+        
+        try {
+            const res = await fetch('/api/chats/' + currentUser.id);
+            const chats = await res.json();
+            const chat = chats.find(c => c.id === chatId);
+            
+            if (chat.type === 'group') {
+                document.getElementById('chat-title').innerHTML = `
+                    ${chat.name}
+                    <span id="chat-subtitle">группа</span>
+                `;
+            } else {
+                const otherId = chat.participants.find(p => p !== currentUser.id);
+                if (otherId) {
+                    const userRes = await fetch('/api/users/' + otherId);
+                    const user = await userRes.json();
+                    document.getElementById('chat-title').innerHTML = `
+                        ${user.displayName || user.username}
+                        <span id="chat-subtitle">${user.online ? 'онлайн' : 'офлайн'}</span>
+                    `;
+                }
+            }
+            
+            loadMessages(chatId);
+            loadChats();
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    // ================================================================
+    //  СООБЩЕНИЯ
+    // ================================================================
+
+    async function loadMessages(chatId) {
+        try {
+            const res = await fetch('/api/messages/' + chatId);
+            const messages = await res.json();
+            messagesContainer.innerHTML = '';
+            if (messages.length === 0) {
+                messagesContainer.innerHTML = '<div class="empty-state"><span>💬</span>Нет сообщений</div>';
+                return;
+            }
+            messages.forEach(msg => appendMessage(msg));
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    function appendMessage(msg) {
+        const div = document.createElement('div');
+        const isMe = msg.senderId === currentUser.id;
+        
+        if (msg.type === 'system') {
+            div.className = 'msg system';
+            div.textContent = msg.text;
+        } else {
+            div.className = 'msg ' + (isMe ? 'me' : 'other');
+            
+            if (msg.senderName && !isMe && currentChatType === 'group') {
+                const lbl = document.createElement('span');
+                lbl.className = 'sender-label';
+                lbl.textContent = msg.senderName;
+                div.appendChild(lbl);
+            }
+            
+            // === ПОКАЗЫВАЕМ ФОТО ===
+            if (msg.filePath && msg.filePath.startsWith('/uploads/')) {
+                const fileExt = msg.filePath.split('.').pop().toLowerCase();
+                if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'].includes(fileExt)) {
+                    const img = document.createElement('img');
+                    img.src = msg.filePath;
+                    img.style.maxWidth = '200px';
+                    img.style.maxHeight = '200px';
+                    img.style.borderRadius = '8px';
+                    img.style.marginTop = '4px';
+                    img.style.display = 'block';
+                    div.appendChild(img);
+                } else if (['mp4', 'webm', 'ogg'].includes(fileExt)) {
+                    const video = document.createElement('video');
+                    video.src = msg.filePath;
+                    video.controls = true;
+                    video.style.maxWidth = '200px';
+                    video.style.borderRadius = '8px';
+                    video.style.marginTop = '4px';
+                    video.style.display = 'block';
+                    div.appendChild(video);
+                }
+            }
+            
+            if (msg.text) {
+                const txt = document.createElement('span');
+                txt.textContent = msg.text;
+                div.appendChild(txt);
+            }
+            
+            if (msg.time) {
+                const tm = document.createElement('span');
+                tm.className = 'time';
+                tm.textContent = msg.time;
+                div.appendChild(tm);
+            }
+        }
+        messagesContainer.appendChild(div);
+        messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
+
+    async function sendMessage() {
+        const text = msgInput.value.trim();
+        if (!text && !pendingFile) return;
+        if (!currentChatId || !currentUser) return;
+
+        const data = {
+            chatId: currentChatId,
+            senderId: currentUser.id,
+            senderName: currentUser.displayName || currentUser.username,
+            text: text || '',
+            filePath: pendingFile?.filePath || null,
+            fileType: pendingFile?.fileType || null
+        };
+
+        socket.emit('send-message', data);
+        msgInput.value = '';
+        pendingFile = null;
+    }
+
+    // ================================================================
+    //  ЗАГРУЗКА ФАЙЛОВ
+    // ================================================================
+
+    async function uploadFile(input) {
+        const file = input.files[0];
+        if (!file) return;
+
+        const formData = new FormData();
+        formData.append('file', file);
+
+        try {
+            const res = await fetch('/api/upload', {
+                method: 'POST',
+                body: formData
+            });
+            const data = await res.json();
+            if (data.success) {
+                pendingFile = {
+                    filePath: data.filePath,
+                    fileType: data.fileType,
+                    originalName: data.originalName
+                };
+                msgInput.value = '📎 ' + data.originalName;
+                msgInput.focus();
+            } else {
+                alert('Ошибка загрузки: ' + data.error);
+            }
+        } catch (e) {
+            alert('Ошибка: ' + e.message);
+        }
+        input.value = '';
+    }
+
+    // ================================================================
+    //  ПРОФИЛЬ
+    // ================================================================
+
+    async function loadProfile() {
+        if (!currentUser) return;
+        try {
+            const res = await fetch('/api/users/' + currentUser.id);
+            const user = await res.json();
+            document.getElementById('profile-username').value = user.username || '';
+            document.getElementById('profile-displayname').value = user.displayName || '';
+            document.getElementById('profile-bio').value = user.bio || '';
+            document.getElementById('profile-avatar').textContent = user.avatar || '👤';
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    async function saveProfile() {
+        if (!currentUser) return;
+        const data = {
+            displayName: document.getElementById('profile-displayname').value.trim(),
+            bio: document.getElementById('profile-bio').value.trim(),
+            avatar: document.getElementById('profile-avatar').textContent
+        };
+
+        try {
+            await fetch('/api/profile/' + currentUser.id, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            alert('✅ Профиль сохранён!');
+            currentUser.displayName = data.displayName;
+            document.getElementById('chat-subtitle').textContent = 'онлайн: ' + data.displayName;
+        } catch (e) {
+            alert('❌ Ошибка: ' + e.message);
+        }
+    }
+
+    function changeAvatar() {
+        const emojis = ['✈️', '😎', '🚀', '💎', '🔥', '🌟', '🎯', '👽', '🤖', '🌈', '🦄', '⭐', '🐱', '🐶', '🦊', '🐼'];
+        const emoji = emojis[Math.floor(Math.random() * emojis.length)];
+        document.getElementById('profile-avatar').textContent = emoji;
+    }
+
+    // ================================================================
+    //  КОНТАКТЫ
+    // ================================================================
+
+    async function loadContacts() {
+        if (!currentUser) return;
+        try {
+            const res = await fetch('/api/users?exclude=' + currentUser.id);
+            const users = await res.json();
+            
+            contactsList.innerHTML = '';
+            if (users.length === 0) {
+                contactsList.innerHTML = '<div class="chat-empty">👥 Нет других пользователей</div>';
+                return;
+            }
+            
+            users.forEach(user => {
+                const div = document.createElement('div');
+                div.className = 'search-item';
+                div.innerHTML = `
+                    <div class="avatar-sm">${user.avatar || '👤'}</div>
+                    <div>
+                        <div style="font-weight:500;">${user.displayName || user.username}</div>
+                        <div style="font-size:12px;color:#888;">@${user.username}</div>
+                    </div>
+                    <div style="margin-left:auto;font-size:11px;color:${user.online ? '#4caf50' : '#888'};">${user.online ? '● онлайн' : '○ офлайн'}</div>
+                `;
+                div.onclick = () => startPrivateChat(user.id);
+                contactsList.appendChild(div);
+            });
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    // ================================================================
+    //  ВКЛАДКИ
+    // ================================================================
+
+    function switchTab(tab) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+        
+        document.querySelector(`.tab[data-tab="${tab}"]`).classList.add('active');
+        document.getElementById(`tab-${tab}`).classList.add('active');
+        
+        if (tab === 'profile' && currentUser) loadProfile();
+        if (tab === 'contacts' && currentUser) loadContacts();
+    }
+
+    // ================================================================
+    //  ТЕМЫ
+    // ================================================================
+
+    function toggleTheme() {
+        const current = document.documentElement.getAttribute('data-theme');
+        setTheme(current === 'dark' ? 'light' : 'dark');
+    }
+
+    function setTheme(theme) {
+        document.documentElement.setAttribute('data-theme', theme);
+        localStorage.setItem('theme', theme);
+    }
+
+    // ================================================================
+    //  ЗАПУСК
+    // ================================================================
+
+    const savedTheme = localStorage.getItem('theme') || 'light';
+    setTheme(savedTheme);
+
+    msgInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            sendMessage();
+        }
+    });
+
+    searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') searchUsers();
+    });
+
+    console.log('✅ Мессенджер с фото запущен!');
+</script>
+</body>
+</html>
